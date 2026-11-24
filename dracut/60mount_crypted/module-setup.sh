@@ -23,6 +23,37 @@ depends() {
     return 0
 }
 
+# The crypt dracut module is deliberately not a dependency: it brings its own
+# crypttab/rd.luks handling, which conflicts with unlocking here.  Install the
+# kernel modules cryptsetup needs directly instead, using the same cipher
+# detection as the crypt module.
+installkernel() {
+    local _s390drivers=
+    if [[ $DRACUT_ARCH == "s390" ]] || [[ $DRACUT_ARCH == "s390x" ]]; then
+        _s390drivers="=drivers/s390/crypto"
+    fi
+
+    hostonly='' instmods drbg dm_crypt ${_s390drivers:+"$_s390drivers"}
+
+    local name _ _ is_crypt cipher mods found=
+    if [[ $hostonly_mode == "strict" ]] || [[ $mount_needs ]]; then
+        # dmsetup reports e.g. "cryptvol: 0 2064384 crypt aes-xts-plain64 ..."
+        if command -v dmsetup > /dev/null 2>&1; then
+            while read -r name _ _ is_crypt cipher _; do
+                [[ $is_crypt == "crypt" ]] || continue
+                IFS='-:' read -ra mods <<< "$cipher"
+                hostonly='' instmods "${mods[@]/#/crypto-}" "crypto-$cipher"
+                found=1
+            done < <(dmsetup table 2>/dev/null)
+        fi
+    fi
+
+    # Locked devices have no active mapping to inspect, so fall back to the
+    # whole crypto subsystem just like the crypt module does outside strict
+    # hostonly mode.
+    [[ $found ]] || hostonly='' instmods '=crypto'
+}
+
 install() {
     inst_multiple -o ssh cryptsetup btrfs blkid
     inst_multiple -o /etc/ssh/ssh_config /etc/ssh/ssh_known_hosts

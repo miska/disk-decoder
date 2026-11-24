@@ -173,9 +173,13 @@ It can be enabled directly or pulled in by a mount unit with
 and
 .BR After= .
 The dracut module
-.B 90mount_crypted
-adds the script, the configuration file and the unit to the initramfs.  It
-also includes root's SSH config, known hosts and unencrypted private keys from
+.B 60mount_crypted
+adds the script, the configuration file and the unit to the initramfs, along with
+the dm-crypt kernel module and the crypto modules used by active LUKS mappings,
+falling back to the whole crypto subsystem when no mapping is active.  The
+.B crypt
+dracut module is deliberately not used, since it would handle unlocking itself.
+It also includes root's SSH config, known hosts and unencrypted private keys from
 .I /root/.ssh
 for unattended early-boot key retrieval; passphrase-protected keys are
 skipped.  It is included when

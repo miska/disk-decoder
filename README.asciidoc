@@ -61,7 +61,7 @@ make install
 This installs `mount_crypted` into `/usr/local/sbin`, the man page into
 `/usr/local/share/man/man8`, `mount_crypted.service` into
 `/usr/local/lib/systemd/system` and the dracut module into
-`/usr/lib/dracut/modules.d/90mount_crypted`.  Partial installs are available
+`/usr/lib/dracut/modules.d/60mount_crypted`.  Partial installs are available
 as `make install-base`, `make install-systemd` and `make install-dracut`.
 Override `PREFIX`, `SBINDIR`, `MANDIR`, `SYSTEMD_UNIT_DIR`, `DRACUT_MODDIR`
 or `DESTDIR` as needed.
@@ -179,8 +179,11 @@ entries so the script only unlocks the devices.
 dracut
 ~~~~~~
 
-`make install-dracut` installs module `90mount_crypted`.  It pulls in the
-`systemd`, `crypt`, `btrfs` and `network` dracut modules, copies the script
+`make install-dracut` installs module `60mount_crypted`.  It pulls in the
+`systemd`, `btrfs` and `network` dracut modules and installs dm-crypt plus the
+crypto modules needed by active LUKS mappings, falling back to the whole crypto
+subsystem when no mapping is active.  It does not include the `crypt` dracut
+module.  It copies the script
 and `/etc/ssh_crypt` into the initramfs and enables the unit there.  Root's
 SSH config, `known_hosts`, and unencrypted private keys/public keys from
 `/root/.ssh` are also included for unattended key retrieval.  Passphrase-
