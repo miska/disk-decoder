@@ -24,8 +24,7 @@ depends() {
 }
 
 install() {
-    # nmap is optional at build time; the script handles its absence at boot.
-    inst_multiple -o ssh cryptsetup btrfs blkid nmap
+    inst_multiple -o ssh cryptsetup btrfs blkid
     inst_multiple -o /etc/ssh/ssh_config /etc/ssh/ssh_known_hosts
 
     if [ -f "$dracutsysrootdir/etc/ssh_crypt" ]; then

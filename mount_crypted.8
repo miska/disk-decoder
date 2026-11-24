@@ -23,11 +23,10 @@ A destination is written as
 .RI [ user @] host [: port ],
 with
 .B 22
-used when the port is omitted.  The port is probed with
-.BR nmap (1)
-first, unless nmap is not installed.  All destinations from the first command
-line argument and from the configuration file are tried until the device is
-unlocked.
+used when the port is omitted.  Each connection uses a four second connect
+timeout so unreachable destinations are skipped quickly.  All destinations from
+the first command line argument and from the configuration file are tried until
+the device is unlocked.
 .PP
 If
 .B KEY
@@ -196,7 +195,6 @@ is overridden.
 .BR blkid (8),
 .BR mount (8),
 .BR ssh (1),
-.BR nmap (1),
 .BR systemctl (1),
 .BR dracut (8),
 .BR systemd.unit (5)

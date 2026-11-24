@@ -35,10 +35,6 @@
 # Format UUID:name:service1,service2,service3[:options[:subvol1,subvol2,subvol3]]
 CFG="$(cat "$CONFIG" | grep -v '^[#:]')"
 
-get_ip() {
-	echo "$1" | sed 's|^[^@]*@||' | sed 's|:[0-9]*$||'
-}
-
 get_target() {
 	echo "$1" | sed 's|\(.*\):[0-9]*$|\1|'
 }
@@ -92,12 +88,13 @@ echo "$CFG" | while read cr_conf; do
 		for dst in $DST; do
 			[ ! -b "$MAPPER_DIR/$cr_dev" ] || continue
 			port="$(get_port "$dst")"
-			if nmap -p "$port" "$(get_ip "$dst")" 2>&1 | grep -q '/tcp.*open' || ! command -v nmap > /dev/null; then
-				key="$(ssh -p "$port" "$(get_target "$dst")" < /dev/null | sed -n "s|^$uuid:||p")"
-				if [ -n "$key" ]; then
-					echo -n "$key" | cryptsetup -q luksOpen --key-file - "$dev" "$cr_dev"
-					[ $? -ne 0 ] || break
-				fi
+			key="$(ssh -o ConnectTimeout=4 -o ConnectionAttempts=1 \
+				-o BatchMode=yes -o LogLevel=ERROR \
+				-p "$port" "$(get_target "$dst")" < /dev/null 2>/dev/null |
+				sed -n "s|^$uuid:||p")"
+			if [ -n "$key" ]; then
+				echo -n "$key" | cryptsetup -q luksOpen --key-file - "$dev" "$cr_dev"
+				[ $? -ne 0 ] || break
 			fi
 		done
 		if [ -n "$KEY" ] && [ ! -b "$MAPPER_DIR/$cr_dev" ]; then
