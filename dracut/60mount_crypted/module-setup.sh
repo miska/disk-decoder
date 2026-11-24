@@ -19,7 +19,7 @@ check() {
 }
 
 depends() {
-    echo "systemd crypt btrfs network"
+    echo "systemd btrfs network"
     return 0
 }
 

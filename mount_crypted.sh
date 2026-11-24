@@ -81,7 +81,7 @@ parse_config() {
 	name="$(get_name "$cr_conf")"
 	uuid="$(get_uuid "$cr_conf")"
 	dev="$(get_dev "$uuid")"
-	cr_dev="${MAPPER_PREFIX}${name}_$(basename "$dev")"
+	cr_dev="${MAPPER_PREFIX}${name}_${dev##*/}"
 	options="$(get_options "$cr_conf")"
 }
 

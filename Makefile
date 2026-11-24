@@ -18,8 +18,8 @@ SCRIPT = mount_crypted.sh
 MANPAGE = mount_crypted.8
 MANSECT = 8
 SYSTEMD_UNIT = mount_crypted.service
-DRACUT_MODULE = $(DRACUT_MODDIR)/90mount_crypted
-DRACUT_SRC = dracut/90mount_crypted
+DRACUT_MODULE = $(DRACUT_MODDIR)/60mount_crypted
+DRACUT_SRC = dracut/60mount_crypted
 
 all: check
 
