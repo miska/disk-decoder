@@ -22,6 +22,11 @@
 # intentional when feeding keys to cryptsetup.
 # shellcheck disable=SC2162,SC3037
 
+# Run without udev: libdevmapper then manages /dev/mapper nodes itself and
+# cryptsetup does not wait for udev cookie completion.  Device enumeration is
+# handled by wait_for_devices(), and mappings are used via /dev/mapper paths.
+export DM_DISABLE_UDEV=1
+
 # Paths and defaults used below; override any of them from the environment.
 [ "$CONFIG" ] || CONFIG="/etc/ssh_crypt"
 [ "$MAPPER_DIR" ] || MAPPER_DIR="/dev/mapper"

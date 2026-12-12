@@ -157,7 +157,9 @@ systemd
 `mount_crypted.service` is a `Type=oneshot` unit with
 `DefaultDependencies=no`.  It runs after the network is online and before
 `local-fs-pre.target`, so the encrypted devices are available before other
-local filesystems are mounted.  Enable it with:
+local filesystems are mounted.  It does not depend on udev or
+`systemd-udev-settle.service`; the script waits for its devices itself.  Enable
+it with:
 
 ---------------------------------------------------------------------------------
 systemctl enable mount_crypted.service
@@ -180,10 +182,12 @@ dracut
 ~~~~~~
 
 `make install-dracut` installs module `60mount_crypted`.  It pulls in the
-`systemd`, `btrfs` and `network` dracut modules and installs dm-crypt plus the
-crypto modules needed by active LUKS mappings, falling back to the whole crypto
-subsystem when no mapping is active.  It does not include the `crypt` dracut
-module.  It copies the script
+`systemd`, `btrfs` and `network` dracut modules and installs the `dm_mod` and
+`dm-crypt` kernel modules plus the crypto modules needed by active LUKS
+mappings, falling back to the whole crypto subsystem when no mapping is active.
+It does not include the `crypt` dracut module.  The script runs with
+`DM_DISABLE_UDEV=1`, so no device-mapper udev rules or `dmsetup` are needed and
+the module works when udev is unavailable or disabled.  It copies the script
 and `/etc/ssh_crypt` into the initramfs and enables the unit there.  Root's
 SSH config, `known_hosts`, and unencrypted private keys/public keys from
 `/root/.ssh` are also included for unattended key retrieval.  Passphrase-

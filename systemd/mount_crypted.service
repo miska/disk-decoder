@@ -2,7 +2,7 @@
 Description=Unlock encrypted drives and mount btrfs subvolumes
 DefaultDependencies=no
 Wants=network-online.target
-After=network-online.target systemd-udev-settle.service cryptsetup-pre.target
+After=network-online.target cryptsetup-pre.target
 Before=cryptsetup.target local-fs-pre.target
 ConditionPathExists=/etc/ssh_crypt
 

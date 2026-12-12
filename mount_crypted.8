@@ -125,6 +125,16 @@ Key passed to
 .B cryptsetup
 for each device after the remote lookups.
 .TP
+.B DM_DISABLE_UDEV
+Always set to
+.B 1
+by the script.  This makes libdevmapper manage the
+.I /dev/mapper
+nodes itself and stops
+.BR cryptsetup (8)
+from waiting for udev cookie completion, so the script works without udev,
+including in the initramfs.
+.TP
 .B CONFIG
 Configuration file, default
 .IR /etc/ssh_crypt .
@@ -175,8 +185,18 @@ and
 The dracut module
 .B 60mount_crypted
 adds the script, the configuration file and the unit to the initramfs, along with
-the dm-crypt kernel module and the crypto modules used by active LUKS mappings,
-falling back to the whole crypto subsystem when no mapping is active.  The
+the
+.B dm_mod
+and dm-crypt kernel modules and the crypto modules used by active LUKS
+mappings, falling back to the whole crypto subsystem when no mapping is active.
+The script sets
+.B DM_DISABLE_UDEV=1
+so device-mapper udev rules and
+.B dmsetup
+are not needed and
+.BR cryptsetup (8)
+works when udev is unavailable or disabled.
+The
 .B crypt
 dracut module is deliberately not used, since it would handle unlocking itself.
 It also includes root's SSH config, known hosts and unencrypted private keys from

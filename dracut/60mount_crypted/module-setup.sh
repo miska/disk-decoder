@@ -19,6 +19,10 @@ check() {
 }
 
 depends() {
+    # systemd runs the unit from the initramfs, network provides connectivity
+    # for key retrieval and btrfs provides the userspace tools.  The dm module
+    # is not needed: the script sets DM_DISABLE_UDEV=1, so cryptsetup does not
+    # need device-mapper udev rules or dmsetup.
     echo "systemd btrfs network"
     return 0
 }
@@ -33,7 +37,9 @@ installkernel() {
         _s390drivers="=drivers/s390/crypto"
     fi
 
-    hostonly='' instmods drbg dm_crypt ${_s390drivers:+"$_s390drivers"}
+    # Install dm_mod explicitly so this module does not depend on dracut's dm
+    # module, which also ships the udev rules and dmsetup we do not need.
+    hostonly='' instmods drbg dm_mod dm_crypt ${_s390drivers:+"$_s390drivers"}
 
     local name _ _ is_crypt cipher mods found=
     if [[ $hostonly_mode == "strict" ]] || [[ $mount_needs ]]; then
@@ -55,6 +61,8 @@ installkernel() {
 }
 
 install() {
+    # No udev helpers: the script runs cryptsetup with DM_DISABLE_UDEV=1 and
+    # waits for block devices itself.
     inst_multiple -o ssh cryptsetup btrfs blkid
     inst_multiple -o /etc/ssh/ssh_config /etc/ssh/ssh_known_hosts
 
