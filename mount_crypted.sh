@@ -34,6 +34,17 @@ export DM_DISABLE_UDEV=1
 [ "$MOUNT_DIR" ] || MOUNT_DIR="/mnt"
 [ "$DEFAULT_PORT" ] || DEFAULT_PORT="22"
 
+# Keep retrying locked devices in the initramfs for ten minutes and then give
+# up, so a missing key server or device cannot block boot indefinitely.  A
+# value of 0 means a single attempt (after waiting for devices).
+if [ -z "$UNLOCK_TIMEOUT" ]; then
+	if [ -e /etc/initrd-release ] || [ -d /run/initramfs ]; then
+		UNLOCK_TIMEOUT=600
+	else
+		UNLOCK_TIMEOUT=0
+	fi
+fi
+
 [ "$DST" ] || DST="$1"
 [ "$DST" ] || DST="$(cat "$CONFIG" | sed -n 's|^:||p')"
 
@@ -86,10 +97,15 @@ parse_config() {
 	options="$(get_options "$cr_conf")"
 }
 
+uptime_seconds() {
+	read -r _uptime _ < /proc/uptime
+	echo "${_uptime%%.*}"
+}
+
 # Wait for configured block devices to appear.  In early boot, the service can
 # start before storage devices have been enumerated.
 wait_for_devices() {
-	_timeout="${DEVICE_WAIT:-60}"
+	_timeout="${1:-${DEVICE_WAIT:-60}}"
 	while [ "$_timeout" -gt 0 ]; do
 		_missing=
 		while read cr_conf; do
@@ -111,29 +127,60 @@ EOF
 	return 1
 }
 
-wait_for_devices
+all_unlocked() {
+	while read cr_conf; do
+		[ -n "$cr_conf" ] || continue
+		parse_config
+		[ -b "$MAPPER_DIR/$cr_dev" ] || return 1
+	done <<EOF
+$CFG
+EOF
+	return 0
+}
 
 # Decode drives
-echo "$CFG" | while read cr_conf; do
-	parse_config
-	if [ -n "$dev" ] && [ -b "$dev" ] && [ ! -b "$MAPPER_DIR/$cr_dev" ]; then
-		for dst in $DST; do
-			[ ! -b "$MAPPER_DIR/$cr_dev" ] || continue
-			port="$(get_port "$dst")"
-			key="$(ssh -o ConnectTimeout=4 -o ConnectionAttempts=1 \
-				-o BatchMode=yes -o LogLevel=ERROR \
-				-p "$port" "$(get_target "$dst")" < /dev/null 2>/dev/null |
-				sed -n "s|^$uuid:||p")"
-			if [ -n "$key" ]; then
-				echo -n "$key" | cryptsetup -q open --type luks --key-file - "$dev" "$cr_dev"
-				[ $? -ne 0 ] || break
+unlock_devices() {
+	echo "$CFG" | while read cr_conf; do
+		parse_config
+		if [ -n "$dev" ] && [ -b "$dev" ] && [ ! -b "$MAPPER_DIR/$cr_dev" ]; then
+			for dst in $DST; do
+				[ ! -b "$MAPPER_DIR/$cr_dev" ] || continue
+				port="$(get_port "$dst")"
+				key="$(ssh -o ConnectTimeout=4 -o ConnectionAttempts=1 \
+					-o BatchMode=yes -o LogLevel=ERROR \
+					-p "$port" "$(get_target "$dst")" < /dev/null 2>/dev/null |
+					sed -n "s|^$uuid:||p")"
+				if [ -n "$key" ]; then
+					echo -n "$key" | cryptsetup -q open --type luks --key-file - "$dev" "$cr_dev"
+					[ $? -ne 0 ] || break
+				fi
+			done
+			if [ -n "$KEY" ] && [ ! -b "$MAPPER_DIR/$cr_dev" ]; then
+				echo -n "$KEY" | cryptsetup -q open --type luks --key-file - "$dev" "$cr_dev"
 			fi
-		done
-		if [ -n "$KEY" ] && [ ! -b "$MAPPER_DIR/$cr_dev" ]; then
-			echo -n "$KEY" | cryptsetup -q open --type luks --key-file - "$dev" "$cr_dev"
 		fi
-	fi
-done
+	done
+}
+
+if [ "$UNLOCK_TIMEOUT" -gt 0 ]; then
+	_deadline=$(( $(uptime_seconds) + UNLOCK_TIMEOUT ))
+	while :; do
+		unlock_devices
+		all_unlocked && break
+		_now="$(uptime_seconds)"
+		if [ "$_now" -ge "$_deadline" ]; then
+			echo "mount_crypted: unlock timeout expired, giving up" >&2
+			break
+		fi
+		_remaining=$((_deadline - _now))
+		[ "$_remaining" -gt 5 ] && _remaining=5
+		sleep "$_remaining"
+	done
+else
+	wait_for_devices
+	unlock_devices
+fi
+
 # Scan for btrfs raids
 btrfs device scan --all-devices > /dev/null
 echo "$CFG" | while read cr_conf; do

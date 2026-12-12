@@ -154,6 +154,17 @@ Parent directory of the mount points, default
 .B DEFAULT_PORT
 SSH port used when a destination has no port, default
 .BR 22 .
+.TP
+.B UNLOCK_TIMEOUT
+Seconds to keep retrying device unlock.  Defaults to
+.B 600
+in the initramfs and
+.B 0
+elsewhere.  In the initramfs the script retries until all configured mappings
+exist or the timeout expires, then continues with the devices that were
+unlocked.  A value of
+.B 0
+makes a single attempt after waiting for devices.
 .SH FILES
 .TP
 .I /etc/ssh_crypt
@@ -195,7 +206,11 @@ so device-mapper udev rules and
 .B dmsetup
 are not needed and
 .BR cryptsetup (8)
-works when udev is unavailable or disabled.
+works when udev is unavailable or disabled.  In the initramfs the script retries
+locked devices for up to
+.B UNLOCK_TIMEOUT
+seconds (600 by default) and then gives up, so a missing key server or device
+does not block boot indefinitely.
 The
 .B crypt
 dracut module is deliberately not used, since it would handle unlocking itself.
