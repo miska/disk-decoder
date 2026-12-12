@@ -81,6 +81,33 @@ parse_config() {
 	options="$(get_options "$cr_conf")"
 }
 
+# Wait for configured block devices to appear.  In early boot, the service can
+# start before storage devices have been enumerated.
+wait_for_devices() {
+	_timeout="${DEVICE_WAIT:-60}"
+	while [ "$_timeout" -gt 0 ]; do
+		_missing=
+		while read cr_conf; do
+			[ -n "$cr_conf" ] || continue
+			parse_config
+			[ -b "$MAPPER_DIR/$cr_dev" ] && continue
+			[ -n "$dev" ] && [ -b "$dev" ] && continue
+			_missing=1
+			break
+		done <<EOF
+$CFG
+EOF
+		[ -z "$_missing" ] && return 0
+		# Poll directly instead of relying on udev, which may be absent or
+		# disabled in the initramfs.
+		sleep 1
+		_timeout=$((_timeout - 1))
+	done
+	return 1
+}
+
+wait_for_devices
+
 # Decode drives
 echo "$CFG" | while read cr_conf; do
 	parse_config
@@ -93,12 +120,12 @@ echo "$CFG" | while read cr_conf; do
 				-p "$port" "$(get_target "$dst")" < /dev/null 2>/dev/null |
 				sed -n "s|^$uuid:||p")"
 			if [ -n "$key" ]; then
-				echo -n "$key" | cryptsetup -q luksOpen --key-file - "$dev" "$cr_dev"
+				echo -n "$key" | cryptsetup -q open --type luks --key-file - "$dev" "$cr_dev"
 				[ $? -ne 0 ] || break
 			fi
 		done
 		if [ -n "$KEY" ] && [ ! -b "$MAPPER_DIR/$cr_dev" ]; then
-			echo -n "$KEY" | cryptsetup -q luksOpen --key-file - "$dev" "$cr_dev"
+			echo -n "$KEY" | cryptsetup -q open --type luks --key-file - "$dev" "$cr_dev"
 		fi
 	fi
 done
