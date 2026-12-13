@@ -22,15 +22,13 @@
 # intentional when feeding keys to cryptsetup.
 # shellcheck disable=SC2162,SC3037
 
-# Avoid blocking on device-mapper udev cookie completion, which has hung in
-# initramfs setups without a working 95-dm-notify.rules/dmsetup or udevd.  This
-# only disables the *wait*, not udev itself: the dm dracut module installs the
-# device-mapper rules that publish /dev/disk/by-uuid and the systemd device
-# units.  The generic persistent-storage rules deliberately skip dm-* devices,
-# so 10-dm.rules/13-dm-disk.rules are what make root=UUID= resolve after this
-# script has opened the mapping.  trigger_udev() and settle_udev() give udev a
-# nudge, while ensure_uuid_link() is the last-resort fallback.
-export DM_DISABLE_UDEV=1
+# Let udev do its normal job.  cryptsetup waits for the device-mapper udev
+# cookie and the dm rules then publish /dev/disk/by-uuid links and the systemd
+# device units that root=UUID= and fstab UUID= entries depend on.  The dm
+# dracut module provides the matching rules, including 95-dm-notify.rules which
+# releases the cookie.  Do not set DM_DISABLE_UDEV: skipping the wait only makes
+# udev process the mapping later and a hand-made symlink cannot create the
+# systemd device unit that the boot actually waits for.
 
 # Temporary debugging: log every step to stderr (kernel console/journal) and to
 # /run so the initramfs log survives switch_root.  Hardcoded on for now.
@@ -70,7 +68,7 @@ fi
 # Format UUID:name:service1,service2,service3[:options[:subvol1,subvol2,subvol3]]
 CFG="$(cat "$CONFIG" | grep -v '^[#:]')"
 
-debug "starting: initrd=$([ -e /etc/initrd-release ] && echo yes || echo no) DM_DISABLE_UDEV=$DM_DISABLE_UDEV"
+debug "starting: initrd=$([ -e /etc/initrd-release ] && echo yes || echo no)"
 debug "config=$CONFIG mapper_dir=$MAPPER_DIR prefix=$MAPPER_PREFIX mount_dir=$MOUNT_DIR unlock_timeout=$UNLOCK_TIMEOUT"
 debug "kernel=$(cat /proc/sys/kernel/osrelease 2>/dev/null)"
 debug "cmdline=$(cat /proc/cmdline 2>/dev/null)"
@@ -126,29 +124,12 @@ parse_config() {
 	options="$(get_options "$cr_conf")"
 }
 
-# Ask udev to reprocess a mapping that cryptsetup created with
-# DM_DISABLE_UDEV=1.  This creates the /dev/disk/by-uuid link and the systemd
-# device alias that UUID= references rely on.
-trigger_udev() {
-	if ! command -v udevadm > /dev/null 2>&1; then
-		debug "udevadm not available, cannot rescan $1"
-		return 0
-	fi
-	# --name-match wants the kernel device node (/dev/dm-N), not the
-	# /dev/mapper symlink, so resolve it first.
-	_node="$(readlink -f "$MAPPER_DIR/$1" 2>/dev/null)"
-	[ -n "$_node" ] || _node="$MAPPER_DIR/$1"
-	if udevadm trigger --action=change --name-match="$_node"; then
-		debug "requested udev change event for $1 ($_node)"
-	else
-		debug "udevadm trigger failed for $1 ($_node)"
-	fi
-	return 0
-}
-
+# Final safety net: let udev finish any events that are still queued.
+# cryptsetup already waits for the cookie of each mapping it opens, so this is
+# never the mechanism that creates the by-uuid links.
 settle_udev() {
 	command -v udevadm > /dev/null 2>&1 || return 0
-	if udevadm settle --timeout=5; then
+	if udevadm settle --timeout=10; then
 		debug "udev settled"
 	else
 		debug "udev settle timed out"
@@ -156,20 +137,13 @@ settle_udev() {
 	return 0
 }
 
-# Fallback for when udev could not process the mapping: create the by-uuid link
-# ourselves so path-based lookups still work before local-fs-pre.target.
-ensure_uuid_link() {
+# Report what udev published for a mapping.  systemd resolves root=UUID= and
+# fstab UUID= entries through the systemd device units and /dev/disk/by-uuid
+# links created by udev, so a missing link here is exactly what stalls boot.
+# Creating the link by hand is not a fix: it does not create the device unit.
+report_uuid_links() {
 	_dev="$MAPPER_DIR/$1"
-	_uuid="$(blkid -s UUID -o value "$_dev" 2>/dev/null)"
-	if [ -z "$_uuid" ]; then
-		debug "no filesystem UUID visible on $_dev"
-		return 0
-	fi
 	if command -v udevadm > /dev/null 2>&1; then
-		udevadm info --query=property --name="$_dev" 2>/dev/null |
-		while IFS= read -r _prop; do
-			debug "udev $_dev: $_prop"
-		done
 		if udevadm info --query=property --name="$_dev" 2>/dev/null |
 			grep -q '^DEVLINKS=.*by-uuid'; then
 			debug "udev published a by-uuid devlink for $1"
@@ -177,15 +151,13 @@ ensure_uuid_link() {
 			debug "udev has NOT published a by-uuid devlink for $1"
 		fi
 	fi
-	if [ -e "/dev/disk/by-uuid/$_uuid" ]; then
+	_uuid="$(blkid -s UUID -o value "$_dev" 2>/dev/null)"
+	if [ -z "$_uuid" ]; then
+		debug "no filesystem UUID visible on $_dev"
+	elif [ -e "/dev/disk/by-uuid/$_uuid" ]; then
 		debug "by-uuid link present: $_uuid -> $(readlink "/dev/disk/by-uuid/$_uuid" 2>/dev/null)"
 	else
-		mkdir -p /dev/disk/by-uuid
-		if ln -sfn "../../mapper/$1" "/dev/disk/by-uuid/$_uuid"; then
-			debug "created by-uuid link $_uuid -> $1 by hand"
-		else
-			debug "failed to create by-uuid link $_uuid"
-		fi
+		debug "by-uuid link MISSING for $_uuid"
 	fi
 	return 0
 }
@@ -253,7 +225,6 @@ unlock_devices() {
 					debug "received ${#key} key byte(s) for $uuid from $target:$port"
 					if echo -n "$key" | cryptsetup -q open --type luks --key-file - "$dev" "$cr_dev"; then
 						debug "opened $cr_dev from $dev"
-						trigger_udev "$cr_dev"
 						break
 					else
 						debug "cryptsetup failed to open $dev as $cr_dev"
@@ -266,7 +237,6 @@ unlock_devices() {
 				debug "trying KEY from environment for $uuid"
 				if echo -n "$KEY" | cryptsetup -q open --type luks --key-file - "$dev" "$cr_dev"; then
 					debug "opened $cr_dev from $dev using KEY"
-					trigger_udev "$cr_dev"
 				else
 					debug "cryptsetup failed to open $dev as $cr_dev using KEY"
 				fi
@@ -300,8 +270,9 @@ else
 	unlock_devices
 fi
 
-# Let udev finish the mappings we created with DM_DISABLE_UDEV, then make sure
-# every unlocked filesystem has a by-uuid link even without udev.
+# Let udev finish processing the mappings.  cryptsetup already waited for the
+# udev cookie of each open, so the by-uuid links and systemd device units should
+# already exist; this settle is only a final safety net.
 settle_udev
 if command -v dmsetup > /dev/null 2>&1; then
 	dmsetup ls --tree 2>&1 | while IFS= read -r _line; do
@@ -325,7 +296,7 @@ done
 echo "$CFG" | while read cr_conf; do
 	[ -n "$cr_conf" ] || continue
 	parse_config
-	[ -b "$MAPPER_DIR/$cr_dev" ] && ensure_uuid_link "$cr_dev"
+	[ -b "$MAPPER_DIR/$cr_dev" ] && report_uuid_links "$cr_dev"
 done
 
 # Scan for btrfs raids

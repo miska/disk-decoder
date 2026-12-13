@@ -158,12 +158,13 @@ systemd
 ~~~~~~~
 
 `mount_crypted.service` is a `Type=oneshot` unit with
-`DefaultDependencies=no`.  It runs after the network is online and before
-`local-fs-pre.target`, so the encrypted devices are available before other
-local filesystems are mounted.  It does not require
-`systemd-udev-settle.service`; the script waits for its devices itself, then
-lets udev publish the `/dev/disk/by-uuid` links and falls back to creating them
-directly.  Enable it with:
+`DefaultDependencies=no`.  It runs after the network is online and after
+`systemd-udevd.service`, and before `local-fs-pre.target` (and, in the
+initramfs, before `initrd-root-device.target`), so the encrypted devices are
+available before other local filesystems are mounted.  It does not
+require `systemd-udev-settle.service`; the script waits for its source devices
+itself, and `cryptsetup` then waits for udev to publish the mapping's device
+unit and `/dev/disk/by-uuid` link.  Enable it with:
 
 ---------------------------------------------------------------------------------
 systemctl enable mount_crypted.service
@@ -210,15 +211,17 @@ dracut
 `systemd`, `btrfs`, `network` and `dm` dracut modules and installs the `dm_mod`
 and `dm-crypt` kernel modules plus the crypto modules needed by active LUKS
 mappings, falling back to the whole crypto subsystem when no mapping is active.
-It does not include the `crypt` dracut module.  The `dm` module is needed for
-its device-mapper udev rules: the generic persistent-storage rules skip
-`dm-*` devices, so `10-dm.rules` and `13-dm-disk.rules` are what create the
+It does not include the `crypt` dracut module.  The `dm` module provides
+`dmsetup`, its pre-udev hook and the device-mapper udev rules: the generic
+persistent-storage rules skip `dm-*` devices, so only the dm rules create the
 `/dev/disk/by-uuid` links and the systemd device units for the decrypted
-filesystems.  The script runs with `DM_DISABLE_UDEV=1`, which stops
-`cryptsetup` from waiting for the udev cookie but does not stop udev from
-processing the finished mapping.  After opening a device it also asks
-`udevadm` to rescan the mapping, and creates the link by hand if udev is
-unavailable.  In the initramfs the
+filesystems.  `95-dm-notify.rules` is part of that set and is required;
+without its `dmsetup udevcomplete` call `cryptsetup` waits forever for the
+device-mapper udev cookie.  The script therefore leaves udev enabled and
+`cryptsetup` waits for the cookie normally, so by the time it returns the
+device unit and by-uuid link exist.  A hand-made symlink is not used, because
+it does not create the systemd device unit that boot actually waits for.
+In the initramfs the
 script retries locked devices for up to ten minutes (`UNLOCK_TIMEOUT`, default
 600 seconds) and then gives up, so an unreachable key server or missing device
 does not block boot indefinitely.  It copies the script

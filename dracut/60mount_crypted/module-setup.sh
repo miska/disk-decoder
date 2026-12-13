@@ -21,11 +21,11 @@ check() {
 depends() {
     # systemd runs the unit from the initramfs, network provides connectivity
     # for key retrieval and btrfs provides the userspace tools.  The dm module
-    # is required for its device-mapper udev rules: the generic persistent
-    # storage rules skip dm-* devices, so only 10-dm.rules and 13-dm-disk.rules
-    # publish /dev/disk/by-uuid and the systemd device units.  DM_DISABLE_UDEV=1
-    # in the script stops cryptsetup from waiting for the udev cookie, so the
-    # rules can run without the old initramfs hang.
+    # is required for dmsetup, its pre-udev hook and the device-mapper udev
+    # rules (including 95-dm-notify.rules): the generic persistent storage
+    # rules skip dm-* devices, so only the dm rules publish /dev/disk/by-uuid
+    # and the systemd device units.  cryptsetup waits for the udev cookie and
+    # 95-dm-notify.rules releases it, so normal udev processing works.
     echo "systemd btrfs network dm"
     return 0
 }
@@ -40,8 +40,9 @@ installkernel() {
         _s390drivers="=drivers/s390/crypto"
     fi
 
-    # Install dm_mod explicitly so this module does not depend on dracut's dm
-    # module, which also ships the udev rules and dmsetup we do not need.
+    # Install dm_mod explicitly as well.  The dm dracut module pulls in more
+    # device-mapper targets than this module needs, but the kernel module is
+    # required before cryptsetup can create a mapping.
     hostonly='' instmods drbg dm_mod dm_crypt ${_s390drivers:+"$_s390drivers"}
 
     local name _ _ is_crypt cipher mods found=
@@ -64,14 +65,19 @@ installkernel() {
 }
 
 install() {
-    # udevadm is used to nudge and inspect udev after unlocking.
+    # udevadm is used to wait for and inspect udev after unlocking.
     # lsblk/dmsetup/findmnt/readlink are only there for the temporary debug log.
     inst_multiple -o ssh cryptsetup btrfs blkid udevadm lsblk dmsetup findmnt readlink
-    # The dm module installs these, but install them explicitly too so the
-    # by-uuid links are published even if a distribution renames or splits the
-    # rules.  In particular this keeps dm-* out of the generic persistent
-    # storage rule, which ignores device-mapper devices.
-    inst_rules 10-dm.rules 13-dm-disk.rules 55-dm.rules 60-persistent-storage-dm.rules
+    # The dm module installs the rules for its own distribution, but list them
+    # explicitly as well so the mapping udev events always reach the rules that
+    # publish /dev/disk/by-uuid and the systemd device units.  95-dm-notify.rules
+    # is essential: without its "dmsetup udevcomplete" cryptsetup waits forever
+    # for the udev cookie, which is why DM_DISABLE_UDEV used to be necessary.
+    local rule
+    for rule in 10-dm.rules 55-dm.rules 13-dm-disk.rules \
+        60-persistent-storage-dm.rules 95-dm-notify.rules; do
+        inst_rules "$rule"
+    done
     inst_multiple -o /etc/ssh/ssh_config /etc/ssh/ssh_known_hosts
 
     if [ -f "$dracutsysrootdir/etc/ssh_crypt" ]; then
@@ -112,4 +118,8 @@ install() {
     inst_simple "$moddir/mount_crypted" "$exe/mount_crypted"
 
     $SYSTEMCTL -q --root "$initdir" add-wants local-fs-pre.target mount_crypted.service
+    # In the initramfs the root device unit is part of initrd-root-device.target
+    # and has no job timeout.  Pull the service in there and order it before the
+    # target so unlocking runs before systemd waits for the root filesystem.
+    $SYSTEMCTL -q --root "$initdir" add-wants initrd-root-device.target mount_crypted.service
 }

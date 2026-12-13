@@ -125,22 +125,6 @@ Key passed to
 .B cryptsetup
 for each device after the remote lookups.
 .TP
-.B DM_DISABLE_UDEV
-Always set to
-.B 1
-by the script.  This makes libdevmapper manage the
-.I /dev/mapper
-nodes itself and stops
-.BR cryptsetup (8)
-from waiting for udev cookie completion, which has hung in some initramfs
-setups.  It does not disable udev processing: the dm dracut module installs
-the device-mapper rules that create the
-.I /dev/disk/by-uuid
-links and systemd device units.  After opening a device the script also asks
-.BR udevadm (8)
-to rescan the mapping, and falls back to creating the link by hand when udev is
-unavailable.
-.TP
 .B CONFIG
 Configuration file, default
 .IR /etc/ssh_crypt .
@@ -208,20 +192,28 @@ and dm-crypt kernel modules and the crypto modules used by active LUKS
 mappings, falling back to the whole crypto subsystem when no mapping is active.
 It pulls in the
 .B dm
-dracut module for its udev rules: the generic persistent-storage rules skip
+dracut module for
+.BR dmsetup (8),
+its pre-udev hook and its udev rules: the generic persistent-storage rules
+skip
 .I dm-*
 devices, so the device-mapper rules are what create the
 .I /dev/disk/by-uuid
 links and systemd device units used by fstab and
 .BR resume= .
-The script sets
-.B DM_DISABLE_UDEV=1
-so
+That rule set includes
+.I 95-dm-notify.rules
+and
 .BR cryptsetup (8)
-does not block on the udev cookie, while udev still processes the finished
-mapping.  After unlocking it also asks
-.BR udevadm (8)
-to rescan each mapping, and creates the link by hand when udev is unavailable.
+waits for its udev cookie, so normal udev processing completes before the
+script continues.  The script does not create by-uuid links itself, since a
+hand-made symlink does not create the systemd device unit that boot waits for.
+The unit is ordered after
+.BR systemd-udevd.service
+and before
+.BR local-fs-pre.target ;
+in the initramfs it is also ordered before
+.BR initrd-root-device.target .
 In the initramfs the script retries
 locked devices for up to
 .B UNLOCK_TIMEOUT
