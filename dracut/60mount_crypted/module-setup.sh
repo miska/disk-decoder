@@ -21,8 +21,10 @@ check() {
 depends() {
     # systemd runs the unit from the initramfs, network provides connectivity
     # for key retrieval and btrfs provides the userspace tools.  The dm module
-    # is not needed: the script sets DM_DISABLE_UDEV=1, so cryptsetup does not
-    # need device-mapper udev rules or dmsetup.
+    # is not needed: the script sets DM_DISABLE_UDEV=1 so cryptsetup never waits
+    # for a udev cookie.  udevadm is included only to rescan the finished
+    # mapping afterwards (best effort); the script also creates the by-uuid
+    # link by hand if that does not work.
     echo "systemd btrfs network"
     return 0
 }
@@ -61,9 +63,9 @@ installkernel() {
 }
 
 install() {
-    # No udev helpers: the script runs cryptsetup with DM_DISABLE_UDEV=1 and
-    # waits for block devices itself.
-    inst_multiple -o ssh cryptsetup btrfs blkid
+    # udevadm rescan after unlocking creates the by-uuid links/systemd aliases;
+    # lsblk/dmsetup/findmnt/readlink are only there for the temporary debug log.
+    inst_multiple -o ssh cryptsetup btrfs blkid udevadm lsblk dmsetup findmnt readlink
     inst_multiple -o /etc/ssh/ssh_config /etc/ssh/ssh_known_hosts
 
     if [ -f "$dracutsysrootdir/etc/ssh_crypt" ]; then

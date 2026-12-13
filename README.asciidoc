@@ -161,8 +161,9 @@ systemd
 `DefaultDependencies=no`.  It runs after the network is online and before
 `local-fs-pre.target`, so the encrypted devices are available before other
 local filesystems are mounted.  It does not depend on udev or
-`systemd-udev-settle.service`; the script waits for its devices itself.  Enable
-it with:
+`systemd-udev-settle.service`; the script waits for its devices itself, then
+either asks udev to create the `/dev/disk/by-uuid` links or creates them
+directly.  Enable it with:
 
 ---------------------------------------------------------------------------------
 systemctl enable mount_crypted.service
@@ -210,8 +211,12 @@ dracut
 `dm-crypt` kernel modules plus the crypto modules needed by active LUKS
 mappings, falling back to the whole crypto subsystem when no mapping is active.
 It does not include the `crypt` dracut module.  The script runs with
-`DM_DISABLE_UDEV=1`, so no device-mapper udev rules or `dmsetup` are needed and
-the module works when udev is unavailable or disabled.  In the initramfs the
+`DM_DISABLE_UDEV=1`, so `cryptsetup` does not block waiting for the
+device-mapper udev cookie and no device-mapper udev rules or `dmsetup` are
+needed.  After opening a device it asks `udevadm` to rescan the mapping, which
+creates the `/dev/disk/by-uuid` links and systemd aliases used by fstab and
+`resume=`; when udev is unavailable or disabled it creates the link by hand.
+In the initramfs the
 script retries locked devices for up to ten minutes (`UNLOCK_TIMEOUT`, default
 600 seconds) and then gives up, so an unreachable key server or missing device
 does not block boot indefinitely.  It copies the script
