@@ -228,7 +228,25 @@ The unit checks for
 adjust its condition if
 .B CONFIG
 is overridden.
+.PP
+Filesystems mounted through
+.I /etc/fstab
+should be referenced by their filesystem UUID, not by their
+.I /dev/mapper
+path, because the mapper name contains the kernel device name and can change
+after a reboot:
+.PP
+.nf
+UUID=12345678-1234-1234-1234-123456789abc /mnt/data btrfs subvol=@data 0 0
+.fi
+.PP
+The UUID is the filesystem UUID of the filesystem on the unlocked mapper
+device; find it with
+.BR blkid (8)
+on that device.  Existing entries can be rewritten automatically with
+.BR fstab_uuid (8).
 .SH SEE ALSO
+.BR fstab_uuid (8),
 .BR cryptsetup (8),
 .BR btrfs (8),
 .BR blkid (8),

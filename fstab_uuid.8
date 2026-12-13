@@ -1,0 +1,97 @@
+.TH FSTAB_UUID 8 "December 2026" "fstab_uuid" "System Manager's Manual"
+.SH NAME
+fstab_uuid \- replace /dev/mapper device paths in fstab with UUIDs
+.SH SYNOPSIS
+.B fstab_uuid
+.RB [ \-i ]
+.RB [ \-f
+.IR fstab ]
+.SH DESCRIPTION
+.B fstab_uuid
+reads an fstab file and rewrites entries whose device field is a
+.I /dev/mapper
+or
+.I /dev/dm-*
+path so that they refer to the filesystem by
+.BI UUID= uuid
+instead.  This is needed for filesystems unlocked by
+.BR mount_crypted (8),
+because mapper names contain the kernel device name and can change after a
+reboot while filesystem UUIDs remain stable.
+.PP
+The UUID is looked up with
+.BR blkid (8)
+on the device.  Entries that already use
+.B UUID=
+or
+.BR LABEL= ,
+entries for other device paths, comments and blank lines are copied
+unchanged.  If the UUID of an entry cannot be determined (for example because
+the device is still locked), the entry is left unchanged, a warning is written
+to standard error and the exit status is
+.BR 1 .
+.PP
+By default the converted fstab is written to standard output, so it can be
+reviewed before it is used.  With
+.B \-i
+the file is updated in place only when all entries could be converted.
+.SH OPTIONS
+.TP
+.BR \-f " fstab"
+Read
+.I fstab
+instead of
+.IR /etc/fstab .
+.TP
+.B \-i
+Update the fstab file in place.  The file is replaced atomically through a
+temporary file in the same directory.
+.TP
+.B \-h
+Show a short usage summary.
+.SH EXIT STATUS
+.TP
+.B 0
+Success, all
+.I /dev/mapper
+entries were converted.
+.TP
+.B 1
+The fstab file could not be read, or some UUIDs could not be determined.  In
+the latter case entries without a known UUID are left unchanged and the file
+is not updated in place.
+.TP
+.B 2
+Invalid command line arguments.
+.SH EXAMPLES
+Show what the conversion of
+.I /etc/fstab
+would look like:
+.PP
+.nf
+.B fstab_uuid
+.fi
+.PP
+Update
+.I /etc/fstab
+in place:
+.PP
+.nf
+.B fstab_uuid \-i
+.fi
+.PP
+Convert an alternative file:
+.PP
+.nf
+.B fstab_uuid \-f /etc/fstab.new
+.fi
+.SH SEE ALSO
+.BR mount_crypted (8),
+.BR blkid (8),
+.BR fstab (5),
+.BR mount (8)
+.SH AUTHOR
+Michal Hrusecky
+.SH COPYRIGHT
+Copyright \(co 2020 Michal Hrusecky.  This is free software; see the
+COPYING file for the full license text (GNU GPL version 3 or later).

@@ -58,8 +58,9 @@ make
 make install
 ---------------------------------------------------------------------------------
 
-This installs `mount_crypted` into `/usr/local/sbin`, the man page into
-`/usr/local/share/man/man8`, `mount_crypted.service` into
+This installs `mount_crypted` and the `fstab_uuid` helper into
+`/usr/local/sbin`, their man pages into `/usr/local/share/man/man8`,
+`mount_crypted.service` into
 `/usr/local/lib/systemd/system` and the dracut module into
 `/usr/lib/dracut/modules.d/60mount_crypted`.  Partial installs are available
 as `make install-base`, `make install-systemd` and `make install-dracut`.
@@ -179,6 +180,27 @@ After=mount_crypted.service
 
 If systemd should own the mounts, set `nomount` in the corresponding config
 entries so the script only unlocks the devices.
+
+Entries in `/etc/fstab` should reference the drive by UUID and not by its
+`/dev/mapper` path, because the mapper name contains the kernel device name
+(for example `cr_secret_store_sdb1`) and that name can change after a reboot:
+
+---------------------------------------------------------------------------------
+UUID=12345678-1234-1234-1234-123456789abc /mnt/secret_store btrfs subvol=@ 0 0
+---------------------------------------------------------------------------------
+
+The UUID is the filesystem UUID of the btrfs filesystem on the unlocked device;
+find it with `blkid /dev/mapper/cr_secret_store_sdb1`.
+
+The `fstab_uuid` helper can rewrite existing `/dev/mapper` entries for you.
+Without options it prints the converted `/etc/fstab` so you can review it, and
+`-i` updates the file in place (entries whose UUID cannot be determined are
+left alone and make it exit with status 1):
+
+---------------------------------------------------------------------------------
+fstab_uuid        # show the converted fstab
+fstab_uuid -i     # update /etc/fstab in place
+---------------------------------------------------------------------------------
 
 dracut
 ~~~~~~
