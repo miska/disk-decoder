@@ -67,10 +67,9 @@ installkernel() {
 }
 
 install() {
-    # udevadm is used to wait for and inspect udev after unlocking.
-    # lsblk/dmsetup/findmnt/readlink are only there for the temporary debug log.
-    # grep/cut/tr are used throughout the script, not only for debugging.
-    inst_multiple -o ssh cryptsetup btrfs blkid udevadm lsblk dmsetup findmnt readlink grep cut tr
+    # udevadm lets udev finish after unlocking; grep/cut are used by the
+    # script itself.  The dm module already pulls in dmsetup and its rules.
+    inst_multiple -o ssh cryptsetup btrfs blkid udevadm grep cut stat
     # dracut selects the crypt module on its own in hostonly mode when the
     # decrypted filesystem's LUKS container is part of the host block-device
     # tree.  That module installs /etc/crypttab and the systemd-cryptsetup
