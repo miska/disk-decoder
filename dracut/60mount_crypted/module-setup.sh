@@ -69,8 +69,8 @@ installkernel() {
 install() {
     # udevadm is used to wait for and inspect udev after unlocking.
     # lsblk/dmsetup/findmnt/readlink are only there for the temporary debug log.
-    # grep/cut are used throughout the script, not only for debugging.
-    inst_multiple -o ssh cryptsetup btrfs blkid udevadm lsblk dmsetup findmnt readlink grep cut
+    # grep/cut/tr are used throughout the script, not only for debugging.
+    inst_multiple -o ssh cryptsetup btrfs blkid udevadm lsblk dmsetup findmnt readlink grep cut tr
     # dracut selects the crypt module on its own in hostonly mode when the
     # decrypted filesystem's LUKS container is part of the host block-device
     # tree.  That module installs /etc/crypttab and the systemd-cryptsetup
@@ -79,6 +79,21 @@ install() {
     # list; warn so the build log points at the right configuration option.
     if dracut_module_included "crypt"; then
         dwarn "60mount_crypted: the crypt dracut module is included and may prompt for a LUKS passphrase. Add 'omit_dracutmodules+=\" crypt \"' to the dracut configuration (or pass --omit crypt) when mount_crypted handles unlocking."
+    fi
+    # The installed system's own systemd-cryptsetup-generator reads
+    # /etc/crypttab after switch_root, independently of what the initramfs
+    # contains.  Entries for devices mount_crypted already unlocks make the host
+    # boot ask for a passphrase too.
+    if [ -f "$dracutsysrootdir/etc/ssh_crypt" ] &&
+        [ -f "$dracutsysrootdir/etc/crypttab" ]; then
+        while IFS=: read -r _uuid _rest; do
+            case "$_uuid" in
+            ''|\#*|:*) continue ;;
+            esac
+            if grep -q "$_uuid" "$dracutsysrootdir/etc/crypttab" 2> /dev/null; then
+                dwarn "60mount_crypted: /etc/crypttab references $_uuid, which mount_crypted unlocks; systemd-cryptsetup may prompt for a passphrase on the installed system. Remove that crypttab entry or boot with luks=0."
+            fi
+        done < "$dracutsysrootdir/etc/ssh_crypt"
     fi
     # The dm module installs the rules for its own distribution, but list them
     # explicitly as well so the mapping udev events always reach the rules that

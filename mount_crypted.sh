@@ -49,6 +49,67 @@ debug() {
 	esac
 }
 
+# List processes that can be responsible for a passphrase prompt.  /proc is
+# always there; ps is not necessarily installed in the initramfs.
+report_crypt_processes() {
+	for _p in /proc/[0-9]*; do
+		[ -r "$_p/comm" ] || continue
+		_comm="$(cat "$_p/comm" 2>/dev/null)" || continue
+		case "$_comm" in
+		systemd-cryptsetup|cryptsetup|systemd-ask-password|\
+			systemd-ask-password-console|plymouth)
+			debug "process ${_p#/proc/} $_comm: $(tr '\0' ' ' < "$_p/cmdline" 2>/dev/null)"
+			;;
+		esac
+	done
+	return 0
+}
+
+# A systemd-cryptsetup prompt can come from three places: the crypt dracut
+# module inside the initramfs, /etc/crypttab inside the initramfs, or the
+# installed system's own crypttab after switch_root.  Log which of them are
+# visible so the prompt can be attributed instead of guessed at.
+report_crypt_environment() {
+	if [ -f /lib/dracut/modules.txt ]; then
+		debug "dracut modules: $(tr '\n' ' ' < /lib/dracut/modules.txt 2>/dev/null)"
+		if grep -qx crypt /lib/dracut/modules.txt 2>/dev/null; then
+			debug "WARNING: the crypt dracut module is in this initramfs; systemd-cryptsetup can prompt for a passphrase even though mount_crypted unlocks the device"
+		fi
+	else
+		debug "not running from a dracut initramfs (no /lib/dracut/modules.txt)"
+	fi
+	_found=
+	for _f in /usr/lib/systemd/system-generators/systemd-cryptsetup-generator \
+		/lib/systemd/system-generators/systemd-cryptsetup-generator \
+		/usr/lib/systemd/systemd-cryptsetup \
+		/lib/systemd/systemd-cryptsetup; do
+		[ -e "$_f" ] || continue
+		debug "crypt component: $_f"
+		_found=1
+	done
+	[ "$_found" ] || debug "crypt components: none"
+	if [ -f /etc/crypttab ]; then
+		debug "/etc/crypttab is present:"
+		while IFS= read -r _line; do
+			case "$_line" in
+			''|\#*) continue ;;
+			esac
+			debug "crypttab: $_line"
+		done < /etc/crypttab
+	else
+		debug "/etc/crypttab is absent"
+	fi
+	_cmdline="$(cat /proc/cmdline 2>/dev/null)"
+	case " $_cmdline " in
+	*' rd.luks'*) debug "cmdline contains rd.luks: $_cmdline" ;;
+	esac
+	case " $_cmdline " in
+	*' luks='*) debug "cmdline contains luks=: $_cmdline" ;;
+	esac
+	report_crypt_processes
+	return 0
+}
+
 # Paths and defaults used below; override any of them from the environment.
 [ "$CONFIG" ] || CONFIG="/etc/ssh_crypt"
 [ "$MAPPER_DIR" ] || MAPPER_DIR="/dev/mapper"
@@ -77,6 +138,7 @@ debug "starting: initrd=$([ -e /etc/initrd-release ] && echo yes || echo no)"
 debug "config=$CONFIG mapper_dir=$MAPPER_DIR prefix=$MAPPER_PREFIX mount_dir=$MOUNT_DIR unlock_timeout=$UNLOCK_TIMEOUT"
 debug "kernel=$(cat /proc/sys/kernel/osrelease 2>/dev/null)"
 debug "cmdline=$(cat /proc/cmdline 2>/dev/null)"
+report_crypt_environment
 debug "cryptsetup=$(cryptsetup --version 2>&1)"
 debug "dmsetup=$(command -v dmsetup 2>/dev/null || echo MISSING)"
 if command -v systemctl > /dev/null 2>&1; then
@@ -222,6 +284,19 @@ dump_udev_state() {
 		grep -iE 'udev|cookie|device-mapper|dm-' "$CRYPTSETUP_LOG" 2>/dev/null |
 		while IFS= read -r _line; do
 			debug "cryptsetup: $_line"
+		done
+	fi
+	debug "crypt/ask-password processes:"
+	report_crypt_processes
+	if command -v systemctl > /dev/null 2>&1; then
+		systemctl list-units --all --no-legend --no-pager \
+			'systemd-cryptsetup@*' 2>/dev/null |
+		while IFS= read -r _line; do
+			debug "crypt unit: $_line"
+		done
+		systemctl list-jobs --no-legend --no-pager 2>/dev/null |
+		while IFS= read -r _line; do
+			debug "job: $_line"
 		done
 	fi
 	debug "===== end udev diagnostics ====="
@@ -386,6 +461,15 @@ fi
 # udev cookie of each open, so the by-uuid links and systemd device units should
 # already exist; this settle is only a final safety net.
 settle_udev
+# If a passphrase prompt is on the console, these lines identify its source.
+report_crypt_processes
+if command -v systemctl > /dev/null 2>&1; then
+	systemctl list-units --all --no-legend --no-pager \
+		'systemd-cryptsetup@*' 2>/dev/null |
+	while IFS= read -r _line; do
+		debug "crypt unit: $_line"
+	done
+fi
 if command -v dmsetup > /dev/null 2>&1; then
 	dmsetup ls --tree 2>&1 | while IFS= read -r _line; do
 		debug "dm tree: $_line"

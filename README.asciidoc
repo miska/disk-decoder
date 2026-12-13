@@ -228,6 +228,18 @@ or pass `--omit crypt` to dracut.  `luks=0` on the kernel command line also
 disables systemd's LUKS generator (the option is `luks=`, not `rd.luks=`), but
 omitting the module is the direct fix.
 
+Omitting the module only covers the initramfs.  The installed system has its own
+systemd-cryptsetup generator, which reads `/etc/crypttab` after `switch_root`.
+If `/etc/crypttab` still lists devices that `mount_crypted` unlocks, the host
+boot prompts again even when the initramfs was built with `--omit crypt`.
+Remove those entries, or boot with `luks=0`.  The dracut module warns at build
+time when it finds such an overlap.
+
+The script logs the dracut module list, the crypt components, `/etc/crypttab`
+and any running cryptsetup or ask-password processes at startup and while an
+open is running, so a prompt can be attributed to the initramfs or to the
+installed system instead of being guessed at.
+
 The `dm` module provides
 `dmsetup`, its pre-udev hook and the device-mapper udev rules: the generic
 persistent-storage rules skip `dm-*` devices, so only the dm rules create the

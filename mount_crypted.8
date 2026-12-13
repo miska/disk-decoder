@@ -245,6 +245,14 @@ handles unlocking, omit it, for example with
 .I omit_dracutmodules+=" crypt "
 in the dracut configuration or with
 .BR "dracut --omit crypt" .
+That only covers the initramfs: the installed system runs its own
+systemd-cryptsetup generator, so devices still listed in
+.I /etc/crypttab
+prompt again after
+.BR switch_root .
+Remove those entries, or boot with
+.BR luks=0 .
+The dracut module warns at build time when it finds that overlap.
 It also includes root's SSH config, known hosts and unencrypted private keys from
 .I /root/.ssh
 for unattended early-boot key retrieval; passphrase-protected keys are
