@@ -133,12 +133,13 @@ by the script.  This makes libdevmapper manage the
 nodes itself and stops
 .BR cryptsetup (8)
 from waiting for udev cookie completion, which has hung in some initramfs
-setups.  After opening a device the script asks
-.BR udevadm (8)
-to rescan the mapping so the
+setups.  It does not disable udev processing: the dm dracut module installs
+the device-mapper rules that create the
 .I /dev/disk/by-uuid
-links and systemd device aliases are created, and falls back to creating the
-link by hand when udev is unavailable.
+links and systemd device units.  After opening a device the script also asks
+.BR udevadm (8)
+to rescan the mapping, and falls back to creating the link by hand when udev is
+unavailable.
 .TP
 .B CONFIG
 Configuration file, default
@@ -205,19 +206,23 @@ the
 .B dm_mod
 and dm-crypt kernel modules and the crypto modules used by active LUKS
 mappings, falling back to the whole crypto subsystem when no mapping is active.
+It pulls in the
+.B dm
+dracut module for its udev rules: the generic persistent-storage rules skip
+.I dm-*
+devices, so the device-mapper rules are what create the
+.I /dev/disk/by-uuid
+links and systemd device units used by fstab and
+.BR resume= .
 The script sets
 .B DM_DISABLE_UDEV=1
-so device-mapper udev rules and
-.B dmsetup
-are not needed and
+so
 .BR cryptsetup (8)
-does not block on the udev cookie.  After unlocking it asks
+does not block on the udev cookie, while udev still processes the finished
+mapping.  After unlocking it also asks
 .BR udevadm (8)
-to rescan each finished mapping, creating the
-.I /dev/disk/by-uuid
-links and systemd aliases used by fstab and
-.BR resume= ,
-and creates the link by hand when udev is unavailable.  In the initramfs the script retries
+to rescan each mapping, and creates the link by hand when udev is unavailable.
+In the initramfs the script retries
 locked devices for up to
 .B UNLOCK_TIMEOUT
 seconds (600 by default) and then gives up, so a missing key server or device

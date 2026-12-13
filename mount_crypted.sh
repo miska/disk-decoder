@@ -23,10 +23,13 @@
 # shellcheck disable=SC2162,SC3037
 
 # Avoid blocking on device-mapper udev cookie completion, which has hung in
-# initramfs setups without a working 95-dm-notify.rules/dmsetup or udevd.  The
-# mappings are created without udev; trigger_udev() and settle_udev() ask udev
-# to process the finished mapping afterwards, and ensure_uuid_link() falls back
-# to creating the /dev/disk/by-uuid link by hand if udev is unavailable.
+# initramfs setups without a working 95-dm-notify.rules/dmsetup or udevd.  This
+# only disables the *wait*, not udev itself: the dm dracut module installs the
+# device-mapper rules that publish /dev/disk/by-uuid and the systemd device
+# units.  The generic persistent-storage rules deliberately skip dm-* devices,
+# so 10-dm.rules/13-dm-disk.rules are what make root=UUID= resolve after this
+# script has opened the mapping.  trigger_udev() and settle_udev() give udev a
+# nudge, while ensure_uuid_link() is the last-resort fallback.
 export DM_DISABLE_UDEV=1
 
 # Temporary debugging: log every step to stderr (kernel console/journal) and to
@@ -167,6 +170,12 @@ ensure_uuid_link() {
 		while IFS= read -r _prop; do
 			debug "udev $_dev: $_prop"
 		done
+		if udevadm info --query=property --name="$_dev" 2>/dev/null |
+			grep -q '^DEVLINKS=.*by-uuid'; then
+			debug "udev published a by-uuid devlink for $1"
+		else
+			debug "udev has NOT published a by-uuid devlink for $1"
+		fi
 	fi
 	if [ -e "/dev/disk/by-uuid/$_uuid" ]; then
 		debug "by-uuid link present: $_uuid -> $(readlink "/dev/disk/by-uuid/$_uuid" 2>/dev/null)"
@@ -294,6 +303,25 @@ fi
 # Let udev finish the mappings we created with DM_DISABLE_UDEV, then make sure
 # every unlocked filesystem has a by-uuid link even without udev.
 settle_udev
+if command -v dmsetup > /dev/null 2>&1; then
+	dmsetup ls --tree 2>&1 | while IFS= read -r _line; do
+		debug "dm tree: $_line"
+	done
+fi
+# Show whether the UUIDs the kernel/fstab will ask for actually exist.  This is
+# the decisive diagnostic when boot waits for a /dev/disk/by-uuid device.
+for _arg in $(cat /proc/cmdline 2>/dev/null); do
+	case "$_arg" in
+	root=UUID=*|resume=UUID=*)
+		_uuid_arg="${_arg#*=UUID=}"
+		if [ -e "/dev/disk/by-uuid/$_uuid_arg" ]; then
+			debug "$_arg -> /dev/disk/by-uuid/$_uuid_arg present"
+		else
+			debug "$_arg -> /dev/disk/by-uuid/$_uuid_arg MISSING"
+		fi
+		;;
+	esac
+done
 echo "$CFG" | while read cr_conf; do
 	[ -n "$cr_conf" ] || continue
 	parse_config

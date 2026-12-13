@@ -21,11 +21,12 @@ check() {
 depends() {
     # systemd runs the unit from the initramfs, network provides connectivity
     # for key retrieval and btrfs provides the userspace tools.  The dm module
-    # is not needed: the script sets DM_DISABLE_UDEV=1 so cryptsetup never waits
-    # for a udev cookie.  udevadm is included only to rescan the finished
-    # mapping afterwards (best effort); the script also creates the by-uuid
-    # link by hand if that does not work.
-    echo "systemd btrfs network"
+    # is required for its device-mapper udev rules: the generic persistent
+    # storage rules skip dm-* devices, so only 10-dm.rules and 13-dm-disk.rules
+    # publish /dev/disk/by-uuid and the systemd device units.  DM_DISABLE_UDEV=1
+    # in the script stops cryptsetup from waiting for the udev cookie, so the
+    # rules can run without the old initramfs hang.
+    echo "systemd btrfs network dm"
     return 0
 }
 
@@ -63,9 +64,14 @@ installkernel() {
 }
 
 install() {
-    # udevadm rescan after unlocking creates the by-uuid links/systemd aliases;
+    # udevadm is used to nudge and inspect udev after unlocking.
     # lsblk/dmsetup/findmnt/readlink are only there for the temporary debug log.
     inst_multiple -o ssh cryptsetup btrfs blkid udevadm lsblk dmsetup findmnt readlink
+    # The dm module installs these, but install them explicitly too so the
+    # by-uuid links are published even if a distribution renames or splits the
+    # rules.  In particular this keeps dm-* out of the generic persistent
+    # storage rule, which ignores device-mapper devices.
+    inst_rules 10-dm.rules 13-dm-disk.rules 55-dm.rules 60-persistent-storage-dm.rules
     inst_multiple -o /etc/ssh/ssh_config /etc/ssh/ssh_known_hosts
 
     if [ -f "$dracutsysrootdir/etc/ssh_crypt" ]; then
