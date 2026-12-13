@@ -208,6 +208,15 @@ and
 waits for its udev cookie, so normal udev processing completes before the
 script continues.  The script does not create by-uuid links itself, since a
 hand-made symlink does not create the systemd device unit that boot waits for.
+With the temporary debug logging enabled (the default),
+.BR cryptsetup (8)
+runs with
+.B --debug
+and a watchdog writes udev state to
+.I /run/mount_crypted.log
+every 30 seconds if an open stalls on the device-mapper cookie;
+.I /run/mount_crypted.cryptsetup.log
+holds the cryptsetup debug output.
 The unit is ordered after
 .BR systemd-udevd.service
 and before

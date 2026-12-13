@@ -221,6 +221,11 @@ device-mapper udev cookie.  The script therefore leaves udev enabled and
 `cryptsetup` waits for the cookie normally, so by the time it returns the
 device unit and by-uuid link exist.  A hand-made symlink is not used, because
 it does not create the systemd device unit that boot actually waits for.
+While the temporary debug logging is enabled (the default), `cryptsetup` runs
+with `--debug` and a watchdog dumps udev state every 30 seconds if an open
+appears to stall on the device-mapper cookie.  The output is kept in
+`/run/mount_crypted.log` and `/run/mount_crypted.cryptsetup.log`, which survive
+`switch_root`.
 In the initramfs the
 script retries locked devices for up to ten minutes (`UNLOCK_TIMEOUT`, default
 600 seconds) and then gives up, so an unreachable key server or missing device

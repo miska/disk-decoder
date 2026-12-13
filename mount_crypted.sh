@@ -34,6 +34,11 @@
 # /run so the initramfs log survives switch_root.  Hardcoded on for now.
 DEBUG="${DEBUG:-1}"
 LOG="${LOG:-/run/mount_crypted.log}"
+# cryptsetup --debug output is captured here so the watchdog can show it even
+# when cryptsetup blocks on the device-mapper udev cookie.
+CRYPTSETUP_LOG="${CRYPTSETUP_LOG:-/run/mount_crypted.cryptsetup.log}"
+# How often the watchdog dumps udev state while a cryptsetup open is running.
+COOKIE_DUMP_INTERVAL="${COOKIE_DUMP_INTERVAL:-30}"
 
 debug() {
 	[ "$DEBUG" = 1 ] || return 0
@@ -72,6 +77,13 @@ debug "starting: initrd=$([ -e /etc/initrd-release ] && echo yes || echo no)"
 debug "config=$CONFIG mapper_dir=$MAPPER_DIR prefix=$MAPPER_PREFIX mount_dir=$MOUNT_DIR unlock_timeout=$UNLOCK_TIMEOUT"
 debug "kernel=$(cat /proc/sys/kernel/osrelease 2>/dev/null)"
 debug "cmdline=$(cat /proc/cmdline 2>/dev/null)"
+debug "cryptsetup=$(cryptsetup --version 2>&1)"
+debug "dmsetup=$(command -v dmsetup 2>/dev/null || echo MISSING)"
+if command -v systemctl > /dev/null 2>&1; then
+	debug "systemd-udevd=$(systemctl is-active systemd-udevd.service 2>/dev/null || echo unknown)"
+else
+	debug "systemd-udevd=unknown (no systemctl)"
+fi
 debug "destinations=$DST"
 echo "$CFG" | while read cr_conf; do
 	[ -n "$cr_conf" ] || continue
@@ -144,6 +156,10 @@ settle_udev() {
 report_uuid_links() {
 	_dev="$MAPPER_DIR/$1"
 	if command -v udevadm > /dev/null 2>&1; then
+		udevadm info --query=property --name="$_dev" 2>/dev/null |
+		while IFS= read -r _prop; do
+			debug "udev $1: $_prop"
+		done
 		if udevadm info --query=property --name="$_dev" 2>/dev/null |
 			grep -q '^DEVLINKS=.*by-uuid'; then
 			debug "udev published a by-uuid devlink for $1"
@@ -160,6 +176,107 @@ report_uuid_links() {
 		debug "by-uuid link MISSING for $_uuid"
 	fi
 	return 0
+}
+
+# Dump everything that matters when cryptsetup appears to be stuck waiting for
+# its device-mapper udev cookie.  If the cookie is never released this shows
+# whether udevd is alive, whether 95-dm-notify.rules/dmsetup are present, and
+# what udev currently knows about the mapping.
+dump_udev_state() {
+	_what="${1:-}"
+	debug "===== udev diagnostics (mapping ${_what:-none}) ====="
+	if command -v systemctl > /dev/null 2>&1; then
+		debug "udevd active=$(systemctl is-active systemd-udevd.service 2>/dev/null || echo unknown) pid=$(systemctl show -p MainPID --value systemd-udevd.service 2>/dev/null || echo unknown)"
+	else
+		debug "udevd state unknown (no systemctl)"
+	fi
+	debug "udev control socket: $([ -S /run/udev/control ] && echo present || echo MISSING)"
+	debug "device-mapper control: $([ -c /dev/mapper/control ] && echo present || echo MISSING)"
+	debug "dmsetup in PATH: $(command -v dmsetup 2>/dev/null || echo MISSING)"
+	debug "dmsetup used by 95-dm-notify.rules: $([ -x /usr/sbin/dmsetup ] && echo /usr/sbin/dmsetup || { [ -x /sbin/dmsetup ] && echo /sbin/dmsetup || echo MISSING; })"
+	for _rule in /etc/udev/rules.d/95-dm-notify.rules \
+		/usr/lib/udev/rules.d/95-dm-notify.rules \
+		/lib/udev/rules.d/95-dm-notify.rules; do
+		[ -e "$_rule" ] && debug "cookie release rule: $_rule"
+	done
+	if [ -n "$_what" ] && [ -e "$MAPPER_DIR/$_what" ] &&
+		command -v udevadm > /dev/null 2>&1; then
+		udevadm info --query=property --name="$MAPPER_DIR/$_what" 2>/dev/null |
+		while IFS= read -r _prop; do
+			debug "udev $_what: $_prop"
+		done
+	fi
+	if command -v dmsetup > /dev/null 2>&1; then
+		dmsetup ls --tree 2>&1 | while IFS= read -r _line; do
+			debug "dm tree: $_line"
+		done
+		if [ -n "$_what" ] && [ -e "$MAPPER_DIR/$_what" ]; then
+			dmsetup info "$_what" 2>&1 | while IFS= read -r _line; do
+				debug "dmsetup info: $_line"
+			done
+		fi
+	fi
+	if [ "$DEBUG" = 1 ] && [ -s "$CRYPTSETUP_LOG" ] &&
+		command -v grep > /dev/null 2>&1; then
+		debug "recent cryptsetup udev-related debug lines:"
+		grep -iE 'udev|cookie|device-mapper|dm-' "$CRYPTSETUP_LOG" 2>/dev/null |
+		while IFS= read -r _line; do
+			debug "cryptsetup: $_line"
+		done
+	fi
+	debug "===== end udev diagnostics ====="
+	return 0
+}
+
+# Run cryptsetup open in the foreground while a watchdog dumps udev state every
+# COOKIE_DUMP_INTERVAL seconds.  In debug mode cryptsetup itself runs with
+# --debug and its output is kept in CRYPTSETUP_LOG, which the watchdog also
+# reports.  This turns a silent cookie hang into a diagnosable one.
+open_mapping() {
+	_dev="$1"
+	_name="$2"
+	_interval="$COOKIE_DUMP_INTERVAL"
+	case "$_interval" in
+	''|*[!0-9]*|0) _interval=30 ;;
+	esac
+	if [ "$DEBUG" = 1 ]; then
+		: > "$CRYPTSETUP_LOG" 2>/dev/null
+	fi
+	(
+		_ticks=0
+		while :; do
+			sleep 1
+			_ticks=$((_ticks + 1))
+			[ "$_ticks" -ge "$_interval" ] || continue
+			_ticks=0
+			debug "cryptsetup for $_name is still running after ${_interval}s, possible udev cookie stall"
+			dump_udev_state "$_name"
+		done
+	) &
+	_watchdog=$!
+
+	if [ "$DEBUG" = 1 ]; then
+		cryptsetup --debug open --type luks --key-file - "$_dev" "$_name" \
+			2>> "$CRYPTSETUP_LOG"
+	else
+		cryptsetup -q open --type luks --key-file - "$_dev" "$_name"
+	fi
+	_rc=$?
+
+	kill "$_watchdog" 2>/dev/null
+	wait "$_watchdog" 2>/dev/null
+
+	if [ "$DEBUG" = 1 ] && [ -s "$CRYPTSETUP_LOG" ]; then
+		while IFS= read -r _line; do
+			debug "cryptsetup: $_line"
+		done < "$CRYPTSETUP_LOG"
+	fi
+	if [ "$_rc" -eq 0 ]; then
+		debug "opened $_name from $_dev"
+	else
+		debug "cryptsetup failed to open $_dev as $_name (exit $_rc)"
+	fi
+	return "$_rc"
 }
 
 uptime_seconds() {
@@ -223,11 +340,8 @@ unlock_devices() {
 					sed -n "s|^$uuid:||p")"
 				if [ -n "$key" ]; then
 					debug "received ${#key} key byte(s) for $uuid from $target:$port"
-					if echo -n "$key" | cryptsetup -q open --type luks --key-file - "$dev" "$cr_dev"; then
-						debug "opened $cr_dev from $dev"
+					if echo -n "$key" | open_mapping "$dev" "$cr_dev"; then
 						break
-					else
-						debug "cryptsetup failed to open $dev as $cr_dev"
 					fi
 				else
 					debug "no key for $uuid from $target:$port"
@@ -235,10 +349,8 @@ unlock_devices() {
 			done
 			if [ -n "$KEY" ] && [ ! -b "$MAPPER_DIR/$cr_dev" ]; then
 				debug "trying KEY from environment for $uuid"
-				if echo -n "$KEY" | cryptsetup -q open --type luks --key-file - "$dev" "$cr_dev"; then
+				if echo -n "$KEY" | open_mapping "$dev" "$cr_dev"; then
 					debug "opened $cr_dev from $dev using KEY"
-				else
-					debug "cryptsetup failed to open $dev as $cr_dev using KEY"
 				fi
 			fi
 		else

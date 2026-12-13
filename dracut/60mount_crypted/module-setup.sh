@@ -67,7 +67,8 @@ installkernel() {
 install() {
     # udevadm is used to wait for and inspect udev after unlocking.
     # lsblk/dmsetup/findmnt/readlink are only there for the temporary debug log.
-    inst_multiple -o ssh cryptsetup btrfs blkid udevadm lsblk dmsetup findmnt readlink
+    # grep/cut are used throughout the script, not only for debugging.
+    inst_multiple -o ssh cryptsetup btrfs blkid udevadm lsblk dmsetup findmnt readlink grep cut
     # The dm module installs the rules for its own distribution, but list them
     # explicitly as well so the mapping udev events always reach the rules that
     # publish /dev/disk/by-uuid and the systemd device units.  95-dm-notify.rules
