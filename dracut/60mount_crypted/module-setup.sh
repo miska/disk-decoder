@@ -33,7 +33,9 @@ depends() {
 # The crypt dracut module is deliberately not a dependency: it brings its own
 # crypttab/rd.luks handling, which conflicts with unlocking here.  Install the
 # kernel modules cryptsetup needs directly instead, using the same cipher
-# detection as the crypt module.
+# detection as the crypt module.  Dracut can still select it on its own, so
+# install() warns when that happens and the documentation explains how to omit
+# it.
 installkernel() {
     local _s390drivers=
     if [[ $DRACUT_ARCH == "s390" ]] || [[ $DRACUT_ARCH == "s390x" ]]; then
@@ -69,6 +71,15 @@ install() {
     # lsblk/dmsetup/findmnt/readlink are only there for the temporary debug log.
     # grep/cut are used throughout the script, not only for debugging.
     inst_multiple -o ssh cryptsetup btrfs blkid udevadm lsblk dmsetup findmnt readlink grep cut
+    # dracut selects the crypt module on its own in hostonly mode when the
+    # decrypted filesystem's LUKS container is part of the host block-device
+    # tree.  That module installs /etc/crypttab and the systemd-cryptsetup
+    # generator, which then asks for a passphrase even though this module
+    # unlocks the device over SSH.  It cannot be removed from a depends()
+    # list; warn so the build log points at the right configuration option.
+    if dracut_module_included "crypt"; then
+        dwarn "60mount_crypted: the crypt dracut module is included and may prompt for a LUKS passphrase. Add 'omit_dracutmodules+=\" crypt \"' to the dracut configuration (or pass --omit crypt) when mount_crypted handles unlocking."
+    fi
     # The dm module installs the rules for its own distribution, but list them
     # explicitly as well so the mapping udev events always reach the rules that
     # publish /dev/disk/by-uuid and the systemd device units.  95-dm-notify.rules

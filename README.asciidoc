@@ -211,7 +211,24 @@ dracut
 `systemd`, `btrfs`, `network` and `dm` dracut modules and installs the `dm_mod`
 and `dm-crypt` kernel modules plus the crypto modules needed by active LUKS
 mappings, falling back to the whole crypto subsystem when no mapping is active.
-It does not include the `crypt` dracut module.  The `dm` module provides
+It does not depend on the `crypt` dracut module, but dracut may still select it
+automatically in hostonly mode: the LUKS container below a decrypted
+filesystem is part of the host block-device tree, and its `crypto_LUKS` type
+makes the `crypt` module's check succeed.  That module installs `/etc/crypttab`
+and `systemd-cryptsetup-generator`, so `systemd-cryptsetup` can ask for a
+passphrase even though `mount_crypted` unlocks the device over SSH.  When
+`mount_crypted` is responsible for unlocking, omit the module, for example in
+`/etc/dracut.conf.d/60mount_crypted.conf`:
+
+---------------------------------------------------------------------------------
+omit_dracutmodules+=" crypt "
+---------------------------------------------------------------------------------
+
+or pass `--omit crypt` to dracut.  `luks=0` on the kernel command line also
+disables systemd's LUKS generator (the option is `luks=`, not `rd.luks=`), but
+omitting the module is the direct fix.
+
+The `dm` module provides
 `dmsetup`, its pre-udev hook and the device-mapper udev rules: the generic
 persistent-storage rules skip `dm-*` devices, so only the dm rules create the
 `/dev/disk/by-uuid` links and the systemd device units for the decrypted

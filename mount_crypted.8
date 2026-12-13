@@ -231,6 +231,20 @@ does not block boot indefinitely.
 The
 .B crypt
 dracut module is deliberately not used, since it would handle unlocking itself.
+Dracut may still include it automatically in hostonly mode, because the LUKS
+container underneath a decrypted filesystem has the
+.I crypto_LUKS
+type.  That module installs
+.I /etc/crypttab
+and the systemd-cryptsetup generator, which can ask for a passphrase even
+though
+.B mount_crypted
+unlocks the device.  When
+.B mount_crypted
+handles unlocking, omit it, for example with
+.I omit_dracutmodules+=" crypt "
+in the dracut configuration or with
+.BR "dracut --omit crypt" .
 It also includes root's SSH config, known hosts and unencrypted private keys from
 .I /root/.ssh
 for unattended early-boot key retrieval; passphrase-protected keys are
